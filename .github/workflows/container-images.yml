@@ -43,11 +43,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "backend_sha=$(git -C backend rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "frontend_sha=$(git -C frontend rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "backend_version=$(node -p \"require('./backend/package.json').version\")" >> "$GITHUB_OUTPUT"
-          echo "frontend_version=$(node -p \"require('./frontend/package.json').version\")" >> "$GITHUB_OUTPUT"
-          echo "build_run=${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          backend_sha=$(git -C backend rev-parse HEAD)
+          frontend_sha=$(git -C frontend rev-parse HEAD)
+          backend_version=$(node -p 'require("./backend/package.json").version')
+          frontend_version=$(node -p 'require("./frontend/package.json").version')
+          printf 'backend_sha=%s\nfrontend_sha=%s\nbackend_version=%s\nfrontend_version=%s\nbuild_run=%s.%s\n' \
+            "$backend_sha" "$frontend_sha" "$backend_version" "$frontend_version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            >> "$GITHUB_OUTPUT"
       - name: Write frontend runtime release metadata
         env:
           FRONTEND_SHA: ${{ steps.release.outputs.frontend_sha }}
