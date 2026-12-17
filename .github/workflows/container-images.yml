@@ -100,6 +100,14 @@ jobs:
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
+      - name: Archive vulnerability scan report
+        if: always() && hashFiles('scan-*.sarif') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
+          path: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish image after security gates
         run: |
           set -euo pipefail
