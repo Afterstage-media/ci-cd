@@ -52,5 +52,5 @@ images:
     digest: sha256:098b063784a377a77a104723682af8ee701b6dd7903068a8ed77556fc8e929b4
   - name: frontend
     newName: ghcr.io/afterstage-media/frontend
-    newTag: main-724
-    digest: sha256:26d35129f6df34265a97eae3e6e5bae31a0d54a62df2444bfdeb19f22937df98
+    newTag: main-758
+    digest: sha256:45788f268ab61bb882634a44fe7c5f14c1747a76b87884f3a95d2bf3172e2e70
