@@ -41,3 +41,33 @@ es `ClusterIP`; no hay Ingress, Route ni puerto público. La aplicación mantien
   desde Dashboard. No se creó ni cambió ningún recurso Cloudflare.
 - No se encontró un overlay Flux QA. Por eso no se hizo rollout del scanner ni
   se creó un secreto productivo.
+
+## Alternativas sin habilitar R2
+
+- La búsqueda en los repositorios y manifiestos de AfterStage no encontró
+  MinIO ni un endpoint S3-compatible ya configurado. La PVC `afterstage-media`
+  solicita 20 GiB con `local-path`, pero ese request no demuestra capacidad
+  libre, rendimiento, backup ni una ruta directa de upload. El fallback local
+  del backend seguiría pasando los bytes por la aplicación.
+- El código del adaptador prefirmado de Orux Business no está disponible en los
+  repositorios de AfterStage revisados. El conector Business disponible ofrece
+  carga de archivos en Base64; no revela configuración de storage ni una ruta
+  de presign. No se consultaron archivos, buckets, secretos ni datos de Orux.
+- Una alternativa candidata, si el host ya tiene disco y recursos suficientes,
+  sería MinIO privado dedicado a AfterStage en `underkode`, con bucket/usuario
+  propios y acceso de mínimo privilegio. No se debe reutilizar la cuenta,
+  bucket o credenciales de Orux. Antes de escogerla hay que verificar capacidad
+  libre para cuota, staging multipart y cuarentena, IOPS, backups, alertas,
+  actualizaciones y operación después de reinicios.
+- El adaptador debe emitir URLs temporales por parte ligadas a clave, tamaño y
+  checksum; confirmar que la versión exacta de MinIO y el SDK firman
+  `Content-Length`; validar owner/tenant en cada operación; completar y abortar
+  desde el backend; y mantener el prefijo de cuarentena inaccesible hasta
+  respuesta `CLEAN`. El endpoint de carga puede aceptar URLs firmadas; la
+  consola de MinIO y el bucket no deben quedar públicos. Se necesitan pruebas
+  sintéticas de limpio, EICAR, tamaño falso, cruce de tenant, interrupción,
+  reanudación, expiración y abort antes de encender la feature.
+
+No se habilitó R2 ni una suscripción. Esta evaluación deja MinIO como opción
+condicional, no como proveedor confirmado: el host autorizado y la capacidad
+no se pueden consultar desde el entorno actual.
