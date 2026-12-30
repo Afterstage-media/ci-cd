@@ -1,0 +1,132 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+  namespace: afterstage
+  labels: {app: clamav}
+spec:
+  type: ClusterIP
+  selector: {app: clamav}
+  ports:
+    - {name: clamd, port: 3310, targetPort: clamd}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clamav
+  namespace: afterstage
+  labels: {app: clamav}
+spec:
+  # Hold at zero until the production secret, capacity and synthetic scan gate are ready.
+  replicas: 0
+  selector:
+    matchLabels: {app: clamav}
+  template:
+    metadata:
+      labels: {app: clamav}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: clamav
+          image: clamav/clamav@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: clamd, containerPort: 3310}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            exec: {command: [clamdscan, --ping=1]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [clamdscan, --ping=1]}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec: {command: [clamdscan, --ping=1]}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {cpu: 2000m, memory: 3Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: media-scanner
+  namespace: afterstage
+  labels: {app: media-scanner}
+spec:
+  type: ClusterIP
+  selector: {app: media-scanner}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: media-scanner
+  namespace: afterstage
+  labels: {app: media-scanner}
+spec:
+  # No endpoints serve scans until the encrypted token and production preflight exist.
+  replicas: 0
+  selector:
+    matchLabels: {app: media-scanner}
+  template:
+    metadata:
+      labels: {app: media-scanner}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: media-scanner
+          image: ghcr.io/afterstage-media/media-scanner:main-825@sha256:229959e264e639ccc417fe5d43c3275d0595e44559b3de173ff0e62c1d28f16b
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - name: MEDIA_SCANNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: afterstage-secrets
+                  key: MEDIA_SCANNER_TOKEN
+            - {name: MEDIA_SCANNER_MAX_BYTES, value: "209715200"}
+            - {name: MEDIA_SCANNER_TIMEOUT_SECONDS, value: "600"}
+            - {name: MEDIA_SCANNER_CONCURRENCY, value: "2"}
+            - {name: CLAMD_HOST, value: clamav}
+            - {name: CLAMD_PORT, value: "3310"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}

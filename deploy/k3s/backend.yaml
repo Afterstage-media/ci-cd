@@ -89,6 +89,9 @@ spec:
             - name: MEDIA_GATEWAY_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef: {name: afterstage-secrets, key: MEDIA_GATEWAY_SERVICE_TOKEN, optional: true}
+            - name: MEDIA_SCANNER_TOKEN
+              valueFrom:
+                secretKeyRef: {name: afterstage-secrets, key: MEDIA_SCANNER_TOKEN, optional: true}
           volumeMounts:
             - {name: data, mountPath: /app/data}
             - {name: media, mountPath: /app/uploads}
