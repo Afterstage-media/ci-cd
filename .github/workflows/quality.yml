@@ -8,6 +8,15 @@ permissions:
   contents: read
 
 jobs:
+  media-scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run private scanner protocol tests
+        run: python3 -m unittest discover -s media-scanner -p 'test_*.py' -v
+      - name: Validate Compose service wiring
+        run: docker compose config --quiet
+
   deployment-contract:
     runs-on: ubuntu-latest
     steps:
