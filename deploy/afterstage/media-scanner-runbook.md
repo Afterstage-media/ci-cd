@@ -15,15 +15,16 @@ es `ClusterIP`; no hay Ingress, Route ni puerto público. La aplicación mantien
    usando SOPS + age. Generar un token aleatorio de al menos 32 bytes y distinto
    de `MEDIA_GATEWAY_SERVICE_TOKEN`. No copiarlo al repositorio de aplicación,
    GitHub Actions logs, esta documentación ni el chat.
-3. Confirmar en el entorno Cloudflare de AfterStage que R2 está habilitado, que
-   existe el bucket `afterstage-media`, que el Worker gateway y sus bindings
-   están desplegados, y que lifecycle elimina multipart incompletos y objetos
-   de cuarentena vencidos. El dominio `afterstage.ar` por sí solo no prueba
-   ninguno de esos requisitos.
+3. Confirmar un proveedor privado de objetos y el gateway que lo integra. Para
+   R2, verificar habilitación, bucket, Worker, bindings y lifecycle. Para MinIO,
+   verificar una instancia dedicada a AfterStage, bucket y usuario propios,
+   política privada, capacidad persistente y backups. El dominio `afterstage.ar`
+   y una PVC `local-path` por sí solos no prueban ninguno de esos requisitos.
 4. Después de agregar el secreto, configurar `MEDIA_SCANNER_URL` como
    `http://media-scanner:8080/scan`, inyectar el mismo secreto al backend y
-   cambiar ambos Deployments a una réplica. Mantener las variables de frontend
-   `VITE_R2_MEDIA_UPLOADS` y `VITE_R2_MULTIPART_UPLOADS` en `false`.
+   cambiar ambos Deployments a una réplica. Mantener las variables de carga
+   del frontend en `false` hasta que exista soporte
+   probado para el proveedor elegido.
 5. Desde el host autorizado, comprobar `/health` del scanner y ejecutar con
    archivos sintéticos: limpio, EICAR/infectado y body interrumpido o timeout.
    Solo después de verificar resultado limpio, byte count, hash y fail-closed
@@ -33,14 +34,35 @@ es `ClusterIP`; no hay Ingress, Route ni puerto público. La aplicación mantien
 
 - Flux de AfterStage sigue el repositorio `ci-cd`, rama `main`, ruta
   `deploy/afterstage`; el overlay actual se aplica en producción `underkode`.
-- Este entorno no tiene kubeconfig ni `kubectl`, y no cuenta con SSH config ni
-  agente SSH. El contexto Latitude `medio-under` no pertenece a AfterStage y no
-  debe usarse para el rollout.
+- Desde `fedemarkoo-Latitude-3420`, SSH no interactivo y con verificación de
+  host conecta a `underkode`; se usó explícitamente
+  `$HOME/.kube/afterstage.yaml`, contexto `k3d-afterstage`. No se usó ni se
+  consultó el contexto `medio-under`.
+- La observación del 30-12-2026 mostró backend 1/1, website 2/2 y nodo
+  `k3d-afterstage-server-0`. El PVC `afterstage-media` está bound a
+  `local-path`, solicita 20 GiB y su PV usa una ruta local del nodo. El host
+  tenía 49 GiB libres en `/`; `kubectl top node` reportó 1.2 GiB usados y
+  `free -h` 4.4 GiB disponibles. En `/app/uploads`, el mount del PVC reportó
+  35,991,552 bytes usados y unos 50 GiB libres en el filesystem. Son medidas
+  puntuales; el PVC no tiene cuota
+  física separada y comparte el filesystem del host.
+- No se identificaron CronJobs de backup en el clúster ni timers/servicios de
+  backup en el host (solo apareció `dpkg-db-backup`). Esto no descarta un
+  respaldo externo; el dueño de infraestructura debe confirmar cobertura y
+  restauración antes de guardar allí objetos persistentes. El clúster no tiene
+  overlay Flux de QA, así que producción no es un entorno aislado para pruebas.
+- Flux está saludable: repo `ci-cd` en `main`, ruta `./deploy/afterstage`, y el
+  repo separado `afterstage-secrets` en `./projects/afterstage/prod`. La
+  kustomization de secretos declara descifrado SOPS con el Secret
+  `afterstage-sops-age`, que existe en `flux-system`; no se leyó ni modificó su
+  contenido. Este es el canal autorizado para agregar secretos cifrados en un
+  cambio revisado de `afterstage-secrets`, no mediante valores en manifiestos o
+  comandos de aplicación.
 - En la cuenta Cloudflare Primary de AfterStage no aparece el Worker
   `afterstage-storage-gateway`; Cloudflare devuelve que R2 requiere habilitación
   desde Dashboard. No se creó ni cambió ningún recurso Cloudflare.
-- No se encontró un overlay Flux QA. Por eso no se hizo rollout del scanner ni
-  se creó un secreto productivo.
+- No se encontró un overlay Flux QA. No se hizo rollout del scanner, no se creó
+  un secreto productivo ni se probó almacenamiento sobre datos de producción.
 
 ## Alternativas sin habilitar R2
 
@@ -53,11 +75,13 @@ es `ClusterIP`; no hay Ingress, Route ni puerto público. La aplicación mantien
   repositorios de AfterStage revisados. El conector Business disponible ofrece
   carga de archivos en Base64; no revela configuración de storage ni una ruta
   de presign. No se consultaron archivos, buckets, secretos ni datos de Orux.
-- Una alternativa candidata, si el host ya tiene disco y recursos suficientes,
-  sería MinIO privado dedicado a AfterStage en `underkode`, con bucket/usuario
-  propios y acceso de mínimo privilegio. No se debe reutilizar la cuenta,
-  bucket o credenciales de Orux. Antes de escogerla hay que verificar capacidad
-  libre para cuota, staging multipart y cuarentena, IOPS, backups, alertas,
+- Una alternativa candidata sin nuevo proveedor sería MinIO privado dedicado a
+  AfterStage en `underkode`, con bucket/usuario propios y acceso de mínimo
+  privilegio. No se debe reutilizar la cuenta, bucket o credenciales de Orux.
+  Aunque el host mostró 49 GiB libres y 4.4 GiB de memoria disponible, no se
+  debe desplegar con el estado actual: no se confirmó respaldo/restauración de
+  `local-path`, y no existe overlay aislado de QA. Antes de elegirlo hay que
+  confirmar cuota para staging multipart y cuarentena, IOPS, backups, alertas,
   actualizaciones y operación después de reinicios.
 - El adaptador debe emitir URLs temporales por parte ligadas a clave, tamaño y
   checksum; confirmar que la versión exacta de MinIO y el SDK firman
@@ -68,6 +92,8 @@ es `ClusterIP`; no hay Ingress, Route ni puerto público. La aplicación mantien
   sintéticas de limpio, EICAR, tamaño falso, cruce de tenant, interrupción,
   reanudación, expiración y abort antes de encender la feature.
 
-No se habilitó R2 ni una suscripción. Esta evaluación deja MinIO como opción
-condicional, no como proveedor confirmado: el host autorizado y la capacidad
-no se pueden consultar desde el entorno actual.
+No se habilitó R2 ni una suscripción. El acceso a `underkode` ya quedó
+verificado, pero MinIO sigue siendo una opción condicional, no un proveedor
+confirmado. El próximo paso operativo es confirmar backups/restauración y crear
+un overlay QA aislado o un harness temporal fuera de producción; luego hacer
+una prueba sintética de MinIO + scanner antes de proponer cualquier activación.
