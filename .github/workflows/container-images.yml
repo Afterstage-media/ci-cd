@@ -26,6 +26,9 @@ jobs:
           - name: frontend
             context: .
             file: ./infra/Dockerfile
+          - name: media-scanner
+            context: ./media-scanner
+            file: ./media-scanner/Dockerfile
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -75,6 +78,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           build-args: |
             VITE_R2_MEDIA_UPLOADS=${{ vars.VITE_R2_MEDIA_UPLOADS || 'false' }}
+            VITE_R2_MULTIPART_UPLOADS=${{ vars.VITE_R2_MULTIPART_UPLOADS || 'false' }}
             AFTERSTAGE_RELEASE_VERSION=${{ matrix.name == 'backend' && steps.release.outputs.backend_version || steps.release.outputs.frontend_version }}
             AFTERSTAGE_RELEASE_SHA=${{ matrix.name == 'backend' && steps.release.outputs.backend_sha || steps.release.outputs.frontend_sha }}
             AFTERSTAGE_BUILD_RUN=${{ steps.release.outputs.build_run }}
