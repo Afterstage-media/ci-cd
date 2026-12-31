@@ -5,9 +5,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import socket
 import struct
 import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BYTES = int(os.getenv("MEDIA_SCANNER_MAX_BYTES", str(200 * 1024 * 1024)))
@@ -15,14 +17,52 @@ TOKEN = os.environ.get("MEDIA_SCANNER_TOKEN", "")
 CLAMD_HOST = os.environ.get("CLAMD_HOST", "clamav")
 CLAMD_PORT = int(os.environ.get("CLAMD_PORT", "3310"))
 SCAN_TIMEOUT = int(os.environ.get("MEDIA_SCANNER_TIMEOUT_SECONDS", "600"))
+MAX_SIGNATURE_AGE_SECONDS = int(os.environ.get("MEDIA_SCANNER_MAX_SIGNATURE_AGE_SECONDS", "604800"))
 SCAN_SLOTS = threading.BoundedSemaphore(int(os.getenv("MEDIA_SCANNER_CONCURRENCY", "2")))
 
 
-def clamd_ping() -> bool:
+def clamd_command(command: bytes) -> str:
     with socket.create_connection((CLAMD_HOST, CLAMD_PORT), timeout=3) as sock:
         sock.settimeout(3)
-        sock.sendall(b"zPING\0")
-        return sock.recv(64).strip(b"\0\r\n") == b"PONG"
+        sock.sendall(b"z" + command + b"\0")
+        response = bytearray()
+        while not response.endswith(b"\0") and len(response) < 1024:
+            chunk = sock.recv(1024)
+            if not chunk:
+                break
+            response.extend(chunk)
+        return bytes(response).rstrip(b"\0\r\n").decode("utf-8", "replace")
+
+
+def clamd_signature_info() -> dict | None:
+    response = clamd_command(b"VERSION")
+    match = re.fullmatch(r"ClamAV ([^/\s]+)/([0-9]+)/(.+)", response)
+    if not match or int(match.group(2)) <= 0:
+        return None
+    try:
+        signature_date = datetime.strptime(match.group(3), "%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    age_seconds = int((datetime.now(timezone.utc) - signature_date).total_seconds())
+    return {
+        "engineVersion": match.group(1),
+        "signatureVersion": int(match.group(2)),
+        "signatureUpdatedAt": match.group(3),
+        "signatureAgeSeconds": max(age_seconds, 0),
+        "signaturesFresh": -300 <= age_seconds <= MAX_SIGNATURE_AGE_SECONDS,
+    }
+
+
+def clamd_readiness() -> tuple[dict | None, str | None]:
+    try:
+        signatures = clamd_signature_info()
+    except OSError:
+        return None, "clamav_unavailable"
+    if signatures is None:
+        return None, "clamav_signatures_unavailable"
+    if not signatures["signaturesFresh"]:
+        return signatures, "clamav_signatures_stale"
+    return signatures, None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -42,11 +82,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             self.reply(404, {"error": "not_found"})
             return
-        try:
-            available = clamd_ping()
-            self.reply(200 if available else 503, {"status": "ok" if available else "unavailable"})
-        except OSError:
-            self.reply(503, {"status": "unavailable"})
+        signatures, error = clamd_readiness()
+        payload = {"status": "ok" if error is None else "unavailable"}
+        if signatures:
+            payload["clamav"] = signatures
+        if error:
+            payload["error"] = error
+        self.reply(200 if error is None else 503, payload)
 
     def do_POST(self) -> None:
         if self.path != "/scan":
@@ -63,6 +105,10 @@ class Handler(BaseHTTPRequestHandler):
         expected = int(raw_length)
         if expected <= 0 or expected > MAX_BYTES:
             self.reply(413, {"error": "scan_size_not_allowed"})
+            return
+        _, readiness_error = clamd_readiness()
+        if readiness_error:
+            self.reply(503, {"error": readiness_error})
             return
         if not SCAN_SLOTS.acquire(blocking=False):
             self.reply(503, {"error": "scanner_busy"})
@@ -92,7 +138,12 @@ class Handler(BaseHTTPRequestHandler):
             if message.endswith(": OK"):
                 self.reply(200, {"result": "clean", "bytesScanned": scanned, "sha256": digest.hexdigest()})
             elif message.endswith(" FOUND"):
-                self.reply(200, {"result": "infected", "reason": "malware_detected"})
+                self.reply(200, {
+                    "result": "infected",
+                    "reason": "malware_detected",
+                    "bytesScanned": scanned,
+                    "sha256": digest.hexdigest(),
+                })
             else:
                 self.reply(503, {"error": "scanner_indeterminate"})
         except (OSError, ValueError):
