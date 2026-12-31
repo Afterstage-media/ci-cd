@@ -67,12 +67,11 @@ El túnel nombrado debe tener la ruta `afterstage.ar -> http://website:80` en
 Cloudflare. La configuración del túnel no se guarda en Git; el token continúa
 en el Secret `afterstage-cloudflared`.
 
-Para habilitar fotos R2, configurar en `afterstage-config` `MEDIA_GATEWAY_URL`
-y `MEDIA_PUBLIC_BASE_URL`, y en `afterstage-secrets`
-`MEDIA_GATEWAY_SERVICE_TOKEN`. El frontend debe construirse con
-`VITE_R2_MEDIA_UPLOADS=true`; mientras esté en `false` conserva el flujo local
-legado. El Worker y su bucket se administran en el repositorio separado
-`afterstage-storage-gateway`.
+Las cargas multipart siguen apagadas y la aplicación conserva el flujo local
+legado. R2 no está habilitado. Hay un overlay S3/MinIO opt-in en
+`deploy/afterstage/minio-storage`; no está incluido en este Kustomization,
+requiere scanner, backup/restore verificado, endpoint TLS para presign y
+validación aislada antes de conectar backend o frontend.
 
 ## Verificación
 

@@ -41,8 +41,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate production ConfigMap and Secret contract
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.6'
+          cache: false
+      - name: Install pinned Kustomize renderer
+        run: go install sigs.k8s.io/kustomize/kustomize/v5@v5.6.0
+      - name: Validate production and opt-in storage contracts
         run: python3 scripts/validate-afterstage-contract.py
+      - name: Render live production overlay
+        run: "$(go env GOPATH)/bin/kustomize build deploy/afterstage >/dev/null"
+      - name: Render disabled private S3 overlay
+        run: "$(go env GOPATH)/bin/kustomize build deploy/afterstage/minio-storage >/dev/null"
 
   backend:
     runs-on: ubuntu-latest

@@ -1,0 +1,56 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: afterstage-minio-snapshot
+  namespace: afterstage
+  labels:
+    app.kubernetes.io/part-of: afterstage-media
+spec:
+  schedule: "31 2 * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 14400
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: afterstage-minio-snapshot}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: snapshot
+              image: ghcr.io/netvark/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+              command: [/bin/sh, -ec]
+              args:
+                - |
+                  case "$BACKUP_S3_ENDPOINT" in
+                    https://*) ;;
+                    *) echo 'Backup endpoint must use HTTPS' >&2; exit 1 ;;
+                  esac
+                  mc alias set source http://afterstage-minio:9000 "$AFTERSTAGE_S3_BACKUP_ACCESS_KEY" "$AFTERSTAGE_S3_BACKUP_SECRET_KEY"
+                  mc alias set backup "$BACKUP_S3_ENDPOINT" "$BACKUP_S3_ACCESS_KEY" "$BACKUP_S3_SECRET_KEY"
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  mc mirror --preserve --retry --summary source/afterstage-media "backup/$BACKUP_S3_BUCKET/afterstage/$stamp"
+              env:
+                - {name: AFTERSTAGE_S3_BACKUP_ACCESS_KEY, valueFrom: {secretKeyRef: {name: afterstage-minio-secrets, key: AFTERSTAGE_S3_BACKUP_ACCESS_KEY}}}
+                - {name: AFTERSTAGE_S3_BACKUP_SECRET_KEY, valueFrom: {secretKeyRef: {name: afterstage-minio-secrets, key: AFTERSTAGE_S3_BACKUP_SECRET_KEY}}}
+                - {name: BACKUP_S3_ENDPOINT, valueFrom: {secretKeyRef: {name: afterstage-minio-secrets, key: BACKUP_S3_ENDPOINT}}}
+                - {name: BACKUP_S3_BUCKET, valueFrom: {secretKeyRef: {name: afterstage-minio-secrets, key: BACKUP_S3_BUCKET}}}
+                - {name: BACKUP_S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: afterstage-minio-secrets, key: BACKUP_S3_ACCESS_KEY}}}
+                - {name: BACKUP_S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: afterstage-minio-secrets, key: BACKUP_S3_SECRET_KEY}}}
+                - {name: HTTP_PROXY, value: ""}
+                - {name: HTTPS_PROXY, value: ""}
+                - {name: http_proxy, value: ""}
+                - {name: https_proxy, value: ""}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: 500m, memory: 768Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
