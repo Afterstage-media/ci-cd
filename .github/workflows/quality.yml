@@ -14,6 +14,26 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run private scanner protocol tests
         run: python3 -m unittest discover -s media-scanner -p 'test_*.py' -v
+      - name: Start isolated ClamAV for synthetic integration tests
+        run: >-
+          docker run --detach --name afterstage-clamav-integration
+          --memory=3g --cpus=2
+          --publish 127.0.0.1:13311:3310
+          clamav/clamav@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+      - name: Run real ClamAV signature and streaming checks
+        env:
+          CLAMD_HOST: 127.0.0.1
+          CLAMD_PORT: "13311"
+          MEDIA_SCANNER_TOKEN: synthetic-ci-only-token
+          MEDIA_SCANNER_MAX_BYTES: "67108864"
+          MEDIA_SCANNER_TIMEOUT_SECONDS: "180"
+          MEDIA_SCANNER_CONCURRENCY: "2"
+          # Permit the pinned image's bundled database in CI; the integration script separately checks the production seven-day cutoff.
+          MEDIA_SCANNER_MAX_SIGNATURE_AGE_SECONDS: "2592000"
+        run: python3 media-scanner/integration_clamav.py
+      - name: Remove isolated ClamAV test service
+        if: always()
+        run: docker rm -f afterstage-clamav-integration 2>/dev/null || true
       - name: Validate Compose service wiring
         run: docker compose config --quiet
 

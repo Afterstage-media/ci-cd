@@ -1,10 +1,12 @@
 import http.client
+import hashlib
 import importlib.util
 import os
 import socketserver
 import struct
 import threading
 import unittest
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -16,6 +18,7 @@ spec.loader.exec_module(scanner)
 
 class FakeClamdHandler(socketserver.BaseRequestHandler):
     result = b"stream: OK\0"
+    version = b"ClamAV 1.5.5/28210/Sun Dec 13 06:26:32 2026\0"
     def read_exact(self, count):
         value = bytearray()
         while len(value) < count:
@@ -30,6 +33,12 @@ class FakeClamdHandler(socketserver.BaseRequestHandler):
             chunk = self.request.recv(1)
             if not chunk: return
             command.extend(chunk)
+        if command == b"zVERSION\0":
+            self.request.sendall(self.version)
+            return
+        if command == b"zPING\0":
+            self.request.sendall(b"PONG\0")
+            return
         while True:
             size_bytes = self.read_exact(4)
             if size_bytes is None: return
@@ -56,8 +65,12 @@ class ScannerTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def with_clamd(self, result, action):
+    def with_clamd(self, result, action, version=None):
         FakeClamdHandler.result = result
+        if version is None:
+            date = datetime.now(timezone.utc).strftime("%a %b %d %H:%M:%S %Y")
+            version = f"ClamAV 1.5.5/28210/{date}\0".encode()
+        FakeClamdHandler.version = version
         with FakeClamdServer(("127.0.0.1", 0), FakeClamdHandler) as clamd:
             scanner.CLAMD_HOST, scanner.CLAMD_PORT = clamd.server_address
             thread = threading.Thread(target=clamd.serve_forever, daemon=True)
@@ -89,6 +102,71 @@ class ScannerTests(unittest.TestCase):
         status, body = self.with_clamd(b"stream: Eicar-Test-Signature FOUND\0", lambda: self.request(payload=b"synthetic signature"))
         self.assertEqual(status, 200)
         self.assertIn(b'"result":"infected"', body)
+        self.assertIn(b'"bytesScanned":19', body)
+        self.assertIn(f'"sha256":"{hashlib.sha256(b"synthetic signature").hexdigest()}"'.encode(), body)
+
+    def test_health_reports_loaded_clamav_signature_version(self):
+        def health():
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            data = response.read()
+            connection.close()
+            return response.status, data
+
+        status, body = self.with_clamd(b"stream: OK\0", health)
+        self.assertEqual(status, 200)
+        self.assertIn(b'"signatureVersion":28210', body)
+        self.assertIn(b'"engineVersion":"1.5.5"', body)
+
+    def test_health_is_unready_without_loaded_signature_database(self):
+        def health():
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            data = response.read()
+            connection.close()
+            return response.status, data
+
+        status, body = self.with_clamd(
+            b"stream: OK\0", health, version=b"ClamAV 1.5.5\0"
+        )
+        self.assertEqual(status, 503)
+        self.assertIn(b"clamav_signatures_unavailable", body)
+
+    def test_stale_signature_database_is_unready(self):
+        def health():
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            data = response.read()
+            connection.close()
+            return response.status, data
+
+        old_version = b"ClamAV 1.5.5/28210/Sat Jan 01 00:00:00 2000\0"
+        with patch.object(scanner, "MAX_SIGNATURE_AGE_SECONDS", 3600):
+            status, body = self.with_clamd(b"stream: OK\0", health, version=old_version)
+        self.assertEqual(status, 503)
+        self.assertIn(b"clamav_signatures_stale", body)
+
+    def test_scan_fails_closed_when_signature_database_is_stale(self):
+        old_version = b"ClamAV 1.5.5/28210/Sat Jan 01 00:00:00 2000\0"
+        with patch.object(scanner, "MAX_SIGNATURE_AGE_SECONDS", 3600):
+            status, body = self.with_clamd(
+                b"stream: OK\0",
+                lambda: self.request(payload=b"synthetic signature"),
+                version=old_version,
+            )
+        self.assertEqual(status, 503)
+        self.assertIn(b"clamav_signatures_stale", body)
+
+    def test_unknown_clamd_result_is_fail_closed(self):
+        status, body = self.with_clamd(
+            b"stream: unexpected response ERROR\0",
+            lambda: self.request(payload=b"synthetic signature"),
+        )
+        self.assertEqual(status, 503)
+        self.assertIn(b"scanner_indeterminate", body)
 
     def test_rejects_oversize_before_connecting_to_clamd(self):
         with patch.object(scanner, "MAX_BYTES", 4):
