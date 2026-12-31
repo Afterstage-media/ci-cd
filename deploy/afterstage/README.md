@@ -73,6 +73,72 @@ legado. R2 no está habilitado. Hay un overlay S3/MinIO opt-in en
 requiere scanner, backup/restore verificado, endpoint TLS para presign y
 validación aislada antes de conectar backend o frontend.
 
+## Etapas de autenticación opcionales
+
+El rollout normal mantiene `JWT_KEY_ROTATION_ENABLED=false` y
+`AUTH_CAPTCHA_ENABLED=false`. La aplicación sigue usando los defaults actuales
+de HS256, `iss=afterstage` y `aud=afterstage-web`; ningún secreto nuevo es
+necesario para desplegar este código.
+
+### Rotación JWT
+
+La rotación está separada de los access/refresh tokens de MCP. MCP emite tokens
+opacos aleatorios y guarda sus hashes; `JWT_SIGNING_KEY` sólo firma los JWT de
+sesión web, incluso la cookie de sesión que usa la pantalla de autorización
+OAuth. No reemplaces `JWT_SECRET`: también sostiene verificaciones de tokens
+legacy y HMAC de idempotencia/rate limit.
+
+Para activar una rotación posterior:
+
+1. Generá una clave aleatoria de al menos 32 bytes exclusiva para JWT web. No la
+   reutilices como secreto de OAuth ni como `JWT_SECRET`.
+2. Provisioná `JWT_SIGNING_KEY` en el repositorio privado de secretos mediante
+   el flujo SOPS/age ya usado por `afterstage-secrets`. Nunca la pongas en este
+   repo, en ConfigMap, logs o argumentos de shell.
+3. Elegí un `JWT_SIGNING_KID` único. Programá `JWT_KEY_ROTATION_ACTIVATED_AT`
+   en UTC y `JWT_LEGACY_VERIFY_UNTIL` como máximo 15 minutos después; activá
+   `JWT_KEY_ROTATION_ENABLED=true` sólo cuando la clave y esos valores estén
+   presentes. La aplicación rechazará una configuración incompleta.
+4. Verificá login, refresh de una sesión existente, aceptación temporal de un
+   token sin `kid` firmado con el `JWT_SECRET` previo, y rechazo de `kid`
+   desconocido, algoritmo distinto, issuer/audience incorrectos y legacy
+   vencido. El verificador no prueba claves alternativas ante un `kid` inválido.
+5. Conservá el `JWT_SECRET` previo durante la ventana legacy. Tras la ventana,
+   el refresh opaco de las sesiones con registro en DB continúa emitiendo JWT
+   con el `kid` activo; las sesiones legacy sin refresh pueden pedir login de
+   nuevo si no se migraron durante la ventana.
+
+No se activó esta etapa. En esta tarea no se verificó si ya hay una clave nueva
+en el almacén privado ni se acordó una ventana de corte. La rotación no se debe
+habilitar en el mismo rollout que el código base.
+
+### CAPTCHA adaptativo de login
+
+La app implementa Turnstile opcional, cargado sólo después de superar el umbral
+configurado de solicitudes de login. El umbral cuenta intentos por IP y por
+identificador, compartidos entre `/api/auth/login` y `/oauth/login`; no es un
+desafío permanente. La API valida el token en servidor contra Turnstile y
+comprueba hostname y acción `login`. Sin integración completa, el flag debe
+seguir apagado.
+
+Para activarlo después:
+
+1. Crear un widget Turnstile permitido para `afterstage.ar` y confirmar que el
+   backend puede llegar a `challenges.cloudflare.com`.
+2. Guardar su secreto como `TURNSTILE_SECRET_KEY` en `afterstage-secrets` vía
+   SOPS/age. El site key público va en `TURNSTILE_SITE_KEY` del ConfigMap.
+3. Mantener `AUTH_CAPTCHA_ENABLED=false` mientras se provisionan ambas piezas.
+   Luego se puede activar `AUTH_CAPTCHA_ENABLED=true` y configurar
+   `AUTH_CAPTCHA_AFTER_ATTEMPTS` entre 3 y 10 (default 5) en un cambio GitOps.
+4. Validar con tokens sintéticos/mock que hostname/acción incorrectos, token
+   vencido y falla del proveedor no autentiquen; probar la UI web y el login
+   del consentimiento OAuth.
+
+El flag está apagado y no hay site key/secret de Turnstile verificados en este
+flujo. No se contrató ni se configuró un servicio. Si Turnstile no está
+provisionado, la política permanece en rate limiting distribuido; CAPTCHA no
+bloquea ni cambia la experiencia de login mientras el flag siga apagado.
+
 ## Verificación
 
 ```bash
