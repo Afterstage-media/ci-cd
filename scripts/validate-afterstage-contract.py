@@ -18,6 +18,11 @@ BACKEND = ROOT / "deploy/k3s/backend.yaml"
 SECRET = ROOT / "deploy/k3s/secret.example.yaml"
 CLOUDFLARED_SECRET = ROOT / "deploy/k3s/cloudflared-secret.example.yaml"
 MEDIA_SCANNER = ROOT / "deploy/afterstage/media-scanner.yaml"
+MINIO_OVERLAY = ROOT / "deploy/afterstage/minio-storage/kustomization.yaml"
+MINIO_STORAGE = ROOT / "deploy/afterstage/minio-storage/storage.yaml"
+MINIO_BOOTSTRAP = ROOT / "deploy/afterstage/minio-storage/bootstrap.yaml"
+MINIO_TUNNEL = ROOT / "deploy/afterstage/minio-storage/tls-endpoint.yaml"
+MINIO_README = ROOT / "deploy/afterstage/minio-storage/README.md"
 
 PLACEHOLDER = re.compile(
     r"(REEMPLAZAR|REPLACE|EXAMPLE|EJEMPLO|CHANGE[-_ ]?ME|CLUSTER\.EXAMPLE|USUARIO|PASSWORD|TOKEN_DEL_TUNEL)",
@@ -150,7 +155,65 @@ def validate() -> None:
     if "kind: Ingress" in scanner_text:
         fail(f"{MEDIA_SCANNER}: el scanner privado no debe publicar Ingress")
 
-    print("OK: contrato de configuración y secretos de producción validado")
+    # The S3 option must remain isolated and inactive in this PR. Validate the
+    # rendered source contract without reading or requiring any SOPS payload.
+    minio_overlay_text = MINIO_OVERLAY.read_text(encoding="utf-8")
+    minio_storage_text = MINIO_STORAGE.read_text(encoding="utf-8")
+    minio_bootstrap_text = MINIO_BOOTSTRAP.read_text(encoding="utf-8")
+    minio_tunnel_text = MINIO_TUNNEL.read_text(encoding="utf-8")
+    if "minio-storage" in overlay_text or "minio-storage" in flux_kustomizations_text:
+        fail(f"{PRODUCTION_OVERLAY}: MinIO opt-in overlay must remain outside the live Flux path")
+    if "replicas: 0" not in minio_storage_text or "replicas: 0" not in minio_tunnel_text:
+        fail(f"{MINIO_STORAGE}: MinIO and TLS tunnel must be disabled by default")
+    if "suspend: true" not in minio_bootstrap_text:
+        fail(f"{MINIO_BOOTSTRAP}: bucket bootstrap must be suspended by default")
+    for path, text in ((MINIO_STORAGE, minio_storage_text), (MINIO_BOOTSTRAP, minio_bootstrap_text)):
+        if not re.search(r"image:\s+[^\s]+@sha256:[0-9a-f]{64}", text):
+            fail(f"{path}: images must be pinned by immutable digest")
+        if "REPLACE_WITH" in text or "latest" in text:
+            fail(f"{path}: unresolved image or floating tag")
+    for key in (
+        "MINIO_ROOT_USER",
+        "MINIO_ROOT_PASSWORD",
+        "AFTERSTAGE_S3_ACCESS_KEY",
+        "AFTERSTAGE_S3_SECRET_KEY",
+    ):
+        require(MINIO_BOOTSTRAP, minio_bootstrap_text, f"key: {key}")
+    for setting in ("storage: 8Gi", "type: ClusterIP"):
+        require(MINIO_STORAGE if setting in minio_storage_text else MINIO_BOOTSTRAP,
+                minio_storage_text + minio_bootstrap_text, setting)
+    for setting in ("--size 7GiB", "mc anonymous set none"):
+        require(MINIO_BOOTSTRAP, minio_bootstrap_text, setting)
+    for setting in (
+        "MINIO_API_CORS_ALLOW_ORIGIN",
+        "value: https://afterstage.ar",
+        "MINIO_API_STALE_UPLOADS_EXPIRY",
+        "value: 24h",
+    ):
+        require(MINIO_STORAGE, minio_storage_text, setting)
+    for setting in ("--expire-days 1 --prefix staging/", "--expire-days 7 --prefix quarantine/"):
+        require(MINIO_BOOTSTRAP, minio_bootstrap_text, setting)
+    require(MINIO_README, MINIO_README.read_text(encoding="utf-8"), "media-upload.afterstage.ar")
+    if "mc cors set" in minio_bootstrap_text:
+        fail(f"{MINIO_BOOTSTRAP}: community MinIO does not implement bucket CORS APIs")
+    backup_text = (ROOT / "deploy/afterstage/minio-storage/backup.yaml").read_text(encoding="utf-8")
+    if "kind: CronJob" not in backup_text or "suspend: true" not in backup_text:
+        fail("MinIO backup CronJob must remain suspended until a target is verified")
+    for key in (
+        "AFTERSTAGE_S3_BACKUP_ACCESS_KEY",
+        "AFTERSTAGE_S3_BACKUP_SECRET_KEY",
+        "BACKUP_S3_ENDPOINT",
+        "BACKUP_S3_BUCKET",
+        "BACKUP_S3_ACCESS_KEY",
+        "BACKUP_S3_SECRET_KEY",
+    ):
+        require(ROOT / "deploy/afterstage/minio-storage/backup.yaml", backup_text, f"key: {key}")
+    if "type: Ingress" in minio_storage_text or "type: LoadBalancer" in minio_storage_text:
+        fail(f"{MINIO_STORAGE}: MinIO must remain private behind the opt-in TLS tunnel")
+    if "afterstage-minio:9001" in minio_tunnel_text:
+        fail(f"{MINIO_TUNNEL}: the MinIO console must not be routed")
+
+    print("OK: contrato de producción y overlay S3 opt-in validado")
 
 
 if __name__ == "__main__":

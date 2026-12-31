@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: afterstage-minio-tunnel
+  namespace: afterstage
+  labels:
+    app.kubernetes.io/name: afterstage-minio-tunnel
+    app.kubernetes.io/part-of: afterstage-media
+spec:
+  # Public TLS terminates at the existing Cloudflare edge; route is configured remotely.
+  # Keep disabled until hostname, request-size allowance and presign host are verified.
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: afterstage-minio-tunnel
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: afterstage-minio-tunnel}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
+          args: [tunnel, --no-autoupdate, --protocol, http2, run, --token, "$(TUNNEL_TOKEN)"]
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: afterstage-cloudflared
+                  key: TUNNEL_TOKEN
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
