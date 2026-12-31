@@ -108,9 +108,9 @@ Para activar una rotación posterior:
    con el `kid` activo; las sesiones legacy sin refresh pueden pedir login de
    nuevo si no se migraron durante la ventana.
 
-No se activó esta etapa: no hay una clave nueva provisionada ni una ventana
-acordada. La rotación no se debe habilitar en el mismo rollout que el código
-base.
+No se activó esta etapa. En esta tarea no se verificó si ya hay una clave nueva
+en el almacén privado ni se acordó una ventana de corte. La rotación no se debe
+habilitar en el mismo rollout que el código base.
 
 ### CAPTCHA adaptativo de login
 
