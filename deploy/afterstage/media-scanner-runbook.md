@@ -30,6 +30,47 @@ es `ClusterIP`; no hay Ingress, Route ni puerto público. La aplicación mantien
    Solo después de verificar resultado limpio, byte count, hash y fail-closed
    ante error se puede planear una activación aparte.
 
+## Límites de escaneo y actualización privada
+
+- El máximo app/scanner es `209715200` bytes (200 MiB). `clamd` se configura
+  con `StreamMaxLength=209715200`, `MaxFileSize=209715200`,
+  `MaxScanSize=419430400`, `MaxScanTime=600000` ms y `ReadTimeout=600` segundos.
+  El timeout HTTP del scanner es 600 segundos y la concurrencia es 2. Si
+  cualquiera de estos valores cambia,
+  mantener el máximo de aplicación/scanner no mayor que ambos límites de stream
+  y archivo de clamd.
+- El contenedor oficial ejecuta Freshclam junto con clamd, con
+  `FRESHCLAM_CHECKS=4` (cuatro consultas por día). Freshclam necesita salida
+  HTTPS/DNS a los mirrors oficiales de ClamAV; no se publica ningún puerto de
+  Freshclam o clamd fuera del Service `ClusterIP`.
+- El scanner verifica `clamd VERSION` antes de `/health` y de cada `/scan`.
+  Requiere una versión de firmas no nula y de hasta siete días. DB ausente,
+  desconocida o más antigua devuelve 503; no se envía ningún objeto a estado
+  limpio hasta que Freshclam actualice y el readiness vuelva a 200.
+- El DB de firmas queda en el almacenamiento efímero del pod. Al reiniciar,
+  Freshclam debe volver a cargar/actualizar el bundle; si no logra llegar a los
+  mirrors, el scanner permanece no listo. Confirmar egress y revisar los logs
+  de Freshclam junto con `/health` durante el rollout.
+
+## Evidencia de aceptación sintética
+
+- La integración de scanner del PR #262 se mergeó; CI de calidad y Conventional
+  Commits pasaron. El build de imágenes `main-827` publicó el scanner digest
+  fijado en este manifiesto y pasó el gate Grype.
+- ClamAV 1.5.5 con DB 28210 detectó el objeto EICAR canónico exacto (68 bytes,
+  SHA-256 `275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f`)
+  y un ZIP válido que lo contiene; un PNG 1×1 sintético limpio obtuvo CLEAN.
+  Infected y clean devuelven byte count y SHA-256 completos.
+- El bundle observado estaba fechado el 13-12-2026 (~17.8 días); en el entorno
+  aislado Freshclam no alcanzó `database.clamav.net`. El corte de siete días
+  hizo que `/health` y `/scan` devolvieran 503. El CI verificó esa rama stale
+  contra ClamAV real; el scan positivo usó un override de prueba de 30 días,
+  que no se configura en producción.
+- Un PNG válido con el texto EICAR solo en metadata `tEXt` se escaneó CLEAN.
+  La fixture positiva de formato válido es ZIP. Esto no prueba detección en
+  cada codificación multimedia; no declarar cobertura total de firmas en PNG o
+  video a partir del EICAR.
+
 ## Estado observado al preparar el manifiesto
 
 - Flux de AfterStage sigue el repositorio `ci-cd`, rama `main`, ruta

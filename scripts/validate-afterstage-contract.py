@@ -17,6 +17,7 @@ FLUX_KUSTOMIZATIONS = ROOT / "deploy/flux/afterstage-kustomizations.yaml"
 BACKEND = ROOT / "deploy/k3s/backend.yaml"
 SECRET = ROOT / "deploy/k3s/secret.example.yaml"
 CLOUDFLARED_SECRET = ROOT / "deploy/k3s/cloudflared-secret.example.yaml"
+MEDIA_SCANNER = ROOT / "deploy/afterstage/media-scanner.yaml"
 
 PLACEHOLDER = re.compile(
     r"(REEMPLAZAR|REPLACE|EXAMPLE|EJEMPLO|CHANGE[-_ ]?ME|CLUSTER\.EXAMPLE|USUARIO|PASSWORD|TOKEN_DEL_TUNEL)",
@@ -72,6 +73,10 @@ def validate() -> None:
     for key, expected in expected_config.items():
         if config.get(key) != expected:
             fail(f"{CONFIGMAP}: {key} debe ser {expected!r}")
+    if config.get("MEDIA_MAX_MULTIPART_OBJECT_BYTES") != "209715200":
+        fail(f"{CONFIGMAP}: el máximo multipart de producción debe ser 209715200 bytes")
+    if config.get("MEDIA_SCANNER_URL") != "":
+        fail(f"{CONFIGMAP}: MEDIA_SCANNER_URL debe permanecer vacío mientras la feature está apagada")
     sensitive_config = sorted(key for key in config if SENSITIVE_KEY.search(key))
     if sensitive_config:
         fail(f"{CONFIGMAP}: claves sensibles en ConfigMap: {', '.join(sensitive_config)}")
@@ -124,6 +129,26 @@ def validate() -> None:
     for path in (BACKEND, ROOT / "deploy/afterstage/cloudflared.yaml"):
         text = path.read_text(encoding="utf-8")
         require(path, text, "reloader.stakater.com")
+
+    scanner_text = MEDIA_SCANNER.read_text(encoding="utf-8")
+    if scanner_text.count("replicas: 0") != 2:
+        fail(f"{MEDIA_SCANNER}: ClamAV y media-scanner deben permanecer en cero réplicas")
+    for setting in (
+        "type: ClusterIP",
+        'CLAMD_CONF_StreamMaxLength, value: "209715200"',
+        'CLAMD_CONF_MaxFileSize, value: "209715200"',
+        'CLAMD_CONF_MaxScanSize, value: "419430400"',
+        'CLAMD_CONF_MaxScanTime, value: "600000"',
+        'CLAMD_CONF_ReadTimeout, value: "600"',
+        'FRESHCLAM_CHECKS, value: "4"',
+        'MEDIA_SCANNER_MAX_BYTES, value: "209715200"',
+        'MEDIA_SCANNER_TIMEOUT_SECONDS, value: "600"',
+        'MEDIA_SCANNER_MAX_SIGNATURE_AGE_SECONDS, value: "604800"',
+        "path: /health",
+    ):
+        require(MEDIA_SCANNER, scanner_text, setting)
+    if "kind: Ingress" in scanner_text:
+        fail(f"{MEDIA_SCANNER}: el scanner privado no debe publicar Ingress")
 
     print("OK: contrato de configuración y secretos de producción validado")
 
