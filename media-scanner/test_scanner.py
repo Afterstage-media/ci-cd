@@ -78,9 +78,9 @@ class ScannerTests(unittest.TestCase):
             try: return action()
             finally: clamd.shutdown(); clamd.server_close()
 
-    def request(self, auth="Bearer test-token", payload=b"synthetic-media", declared=None):
+    def request(self, auth="Bearer test-token", payload=b"\x89PNG\r\n\x1a\nsynthetic-media", declared=None, content_type="image/png"):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
-        headers = {"Authorization": auth, "Content-Length": str(len(payload) if declared is None else declared)}
+        headers = {"Authorization": auth, "Content-Length": str(len(payload) if declared is None else declared), "X-Afterstage-Content-Type": content_type}
         connection.request("POST", "/scan", body=payload, headers=headers)
         response = connection.getresponse()
         data = response.read()
@@ -96,14 +96,18 @@ class ScannerTests(unittest.TestCase):
         status, body = self.with_clamd(b"stream: OK\0", self.request)
         self.assertEqual(status, 200)
         self.assertIn(b'"result":"clean"', body)
-        self.assertIn(b'"bytesScanned":15', body)
+        self.assertIn(b'"bytesScanned":23', body)
 
     def test_infected_response_is_not_clean(self):
-        status, body = self.with_clamd(b"stream: Eicar-Test-Signature FOUND\0", lambda: self.request(payload=b"synthetic signature"))
+        status, body = self.with_clamd(
+            b"stream: Eicar-Test-Signature FOUND\0",
+            lambda: self.request(payload=b"\x89PNG\r\n\x1a\nsynthetic signature"),
+        )
         self.assertEqual(status, 200)
         self.assertIn(b'"result":"infected"', body)
-        self.assertIn(b'"bytesScanned":19', body)
-        self.assertIn(f'"sha256":"{hashlib.sha256(b"synthetic signature").hexdigest()}"'.encode(), body)
+        self.assertIn(b'"bytesScanned":27', body)
+        payload = b"\x89PNG\r\n\x1a\nsynthetic signature"
+        self.assertIn(f'"sha256":"{hashlib.sha256(payload).hexdigest()}"'.encode(), body)
 
     def test_health_reports_loaded_clamav_signature_version(self):
         def health():
@@ -154,7 +158,7 @@ class ScannerTests(unittest.TestCase):
         with patch.object(scanner, "MAX_SIGNATURE_AGE_SECONDS", 3600):
             status, body = self.with_clamd(
                 b"stream: OK\0",
-                lambda: self.request(payload=b"synthetic signature"),
+                lambda: self.request(payload=b"\x89PNG\r\n\x1a\nsynthetic signature"),
                 version=old_version,
             )
         self.assertEqual(status, 503)
@@ -163,10 +167,33 @@ class ScannerTests(unittest.TestCase):
     def test_unknown_clamd_result_is_fail_closed(self):
         status, body = self.with_clamd(
             b"stream: unexpected response ERROR\0",
-            lambda: self.request(payload=b"synthetic signature"),
+            lambda: self.request(payload=b"\x89PNG\r\n\x1a\nsynthetic signature"),
         )
         self.assertEqual(status, 503)
         self.assertIn(b"scanner_indeterminate", body)
+
+    def test_rejects_fake_media_mime_by_magic_bytes(self):
+        status, body = self.with_clamd(
+            b"stream: OK\0",
+            lambda: self.request(payload=b"not really an image", content_type="image/png"),
+        )
+        self.assertEqual(status, 415)
+        self.assertIn(b"media_signature_mismatch", body)
+
+    def test_requires_media_type(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
+        payload = b"\x89PNG\r\n\x1a\nsynthetic-media"
+        connection.request(
+            "POST",
+            "/scan",
+            body=payload,
+            headers={"Authorization": "Bearer test-token", "Content-Length": str(len(payload))},
+        )
+        response = connection.getresponse()
+        body = response.read()
+        connection.close()
+        self.assertEqual(response.status, 415)
+        self.assertIn(b"media_type_required", body)
 
     def test_rejects_oversize_before_connecting_to_clamd(self):
         with patch.object(scanner, "MAX_BYTES", 4):

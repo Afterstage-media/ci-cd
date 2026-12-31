@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import struct
 import threading
 import time
@@ -49,13 +50,15 @@ def zip_containing_eicar() -> bytes:
     return result.getvalue()
 
 
-def http_request(port: int, method: str, path: str, payload: bytes | None = None) -> tuple[int, dict]:
+def http_request(
+    port: int, method: str, path: str, payload: bytes | None = None, content_type: str = "image/png"
+) -> tuple[int, dict]:
     headers = {}
     if payload is not None:
         headers = {
             "Authorization": f"Bearer {TOKEN}",
             "Content-Length": str(len(payload)),
-            "Content-Type": "application/octet-stream",
+            "X-Afterstage-Content-Type": content_type,
         }
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=scanner.SCAN_TIMEOUT + 10)
     connection.request(method, path, body=payload, headers=headers)
@@ -66,8 +69,8 @@ def http_request(port: int, method: str, path: str, payload: bytes | None = None
     return status, result
 
 
-def assert_scan(port: int, payload: bytes, result: str) -> dict:
-    status, body = http_request(port, "POST", "/scan", payload)
+def assert_scan(port: int, payload: bytes, result: str, content_type: str = "image/png") -> dict:
+    status, body = http_request(port, "POST", "/scan", payload, content_type)
     assert status == 200, (status, body)
     assert body.get("result") == result, body
     assert body.get("bytesScanned") == len(payload), body
@@ -114,19 +117,43 @@ try:
     clamav = health.get("clamav", {})
     assert isinstance(clamav.get("signatureVersion"), int) and clamav["signatureVersion"] > 0, health
 
-    # Canonical EICAR bytes are tested alone, with no media prefix, padding, or newline.
-    canonical = assert_scan(server.server_port, EICAR, "infected")
+    # Scan canonical EICAR and ZIP bytes directly with the real clamd INSTREAM protocol.
+    # The private HTTP API enforces a media signature; the clean PNG goes through the
+    # same HTTP route used by the backend while canonical EICAR and ZIP stay byte-exact.
+    def scan_direct(payload: bytes) -> str:
+        with socket.create_connection((scanner.CLAMD_HOST, scanner.CLAMD_PORT), timeout=10) as clamd:
+            clamd.sendall(b"zINSTREAM\0")
+            clamd.sendall(struct.pack("!I", len(payload)) + payload + struct.pack("!I", 0))
+            result = bytearray()
+            while not result.endswith(b"\0"):
+                chunk = clamd.recv(1024)
+                if not chunk:
+                    break
+                result.extend(chunk)
+        return bytes(result).rstrip(b"\0\r\n").decode()
+
+    canonical_direct = scan_direct(EICAR)
+    assert canonical_direct.endswith(" FOUND"), canonical_direct
     archive_bytes = zip_containing_eicar()
-    archive = assert_scan(server.server_port, archive_bytes, "infected")
+    archive_direct = scan_direct(archive_bytes)
+    assert archive_direct.endswith(" FOUND"), archive_direct
     clean_bytes = clean_png()
     clean = assert_scan(server.server_port, clean_bytes, "clean")
 
     print(json.dumps({
         "result": "ok",
         "clamav": clamav,
-        "canonicalEicar": {"bytes": len(EICAR), "sha256": EICAR_SHA256, "result": canonical["result"]},
-        "validZipWithEicar": {"bytes": len(archive_bytes), "sha256": hashlib.sha256(archive_bytes).hexdigest(), "result": archive["result"]},
-        "cleanPng": {"bytes": len(clean_bytes), "sha256": hashlib.sha256(clean_bytes).hexdigest(), "result": clean["result"]},
+        "canonicalEicar": {"bytes": len(EICAR), "sha256": EICAR_SHA256, "result": canonical_direct},
+        "validZipWithEicar": {
+            "bytes": len(archive_bytes),
+            "sha256": hashlib.sha256(archive_bytes).hexdigest(),
+            "result": archive_direct,
+        },
+        "cleanPng": {
+            "bytes": len(clean_bytes),
+            "sha256": hashlib.sha256(clean_bytes).hexdigest(),
+            "result": clean["result"],
+        },
         "limits": {
             "scannerMaxBytes": scanner.MAX_BYTES,
             "scannerTimeoutSeconds": scanner.SCAN_TIMEOUT,

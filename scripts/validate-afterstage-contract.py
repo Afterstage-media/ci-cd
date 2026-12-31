@@ -191,7 +191,7 @@ def validate() -> None:
         "value: 24h",
     ):
         require(MINIO_STORAGE, minio_storage_text, setting)
-    for setting in ("--expire-days 1 --prefix staging/", "--expire-days 7 --prefix quarantine/"):
+    for setting in ("--expire-days 1 --prefix staging/", "--expire-days 7 --prefix private/quarantine/"):
         require(MINIO_BOOTSTRAP, minio_bootstrap_text, setting)
     require(MINIO_README, MINIO_README.read_text(encoding="utf-8"), "media-upload.afterstage.ar")
     if "mc cors set" in minio_bootstrap_text:
