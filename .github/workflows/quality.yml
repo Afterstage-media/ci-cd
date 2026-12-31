@@ -74,6 +74,13 @@ jobs:
       - run: npm run format:check
       - run: npm run build
       - run: npm test
+      - name: Start isolated S3 multipart and scanner fixtures
+        run: docker compose -p afterstage-media-e2e -f ../media-scanner/compose.media-s3-e2e.yaml up -d --build --wait --wait-timeout 300
+      - name: Verify signed multipart, resume, quarantine, scan and ranges
+        run: npm run test:media-s3-e2e
+      - name: Remove isolated S3 multipart and scanner fixtures
+        if: always()
+        run: docker compose -p afterstage-media-e2e -f ../media-scanner/compose.media-s3-e2e.yaml down -v
       - run: npm audit --omit=dev --audit-level=moderate
 
   frontend:

@@ -62,7 +62,7 @@ data:
     mc admin policy attach local afterstage-media-backup --user "$AFTERSTAGE_S3_BACKUP_ACCESS_KEY"
     mc quota set local/afterstage-media --size 7GiB
     mc ilm rule add --expire-days 1 --prefix staging/ local/afterstage-media
-    mc ilm rule add --expire-days 7 --prefix quarantine/ local/afterstage-media
+    mc ilm rule add --expire-days 7 --prefix private/quarantine/ local/afterstage-media
 ---
 apiVersion: batch/v1
 kind: Job
