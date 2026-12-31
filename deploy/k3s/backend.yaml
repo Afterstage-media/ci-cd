@@ -51,6 +51,12 @@ spec:
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef: {name: afterstage-secrets, key: GEMINI_API_KEY, optional: true}
+            - name: EDITORIAL_PRESS_DRIVE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: afterstage-secrets, key: EDITORIAL_PRESS_DRIVE_API_KEY, optional: true}
+            - name: EDITORIAL_PRESS_IMAGE_POLICIES_JSON
+              valueFrom:
+                secretKeyRef: {name: afterstage-secrets, key: EDITORIAL_PRESS_IMAGE_POLICIES_JSON, optional: true}
             - name: GEMINI_MODEL
               value: gemini-3.1-flash-lite
             - name: META_ACCESS_TOKEN
@@ -83,6 +89,9 @@ spec:
             - name: MEDIA_GATEWAY_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef: {name: afterstage-secrets, key: MEDIA_GATEWAY_SERVICE_TOKEN, optional: true}
+            - name: MEDIA_SCANNER_TOKEN
+              valueFrom:
+                secretKeyRef: {name: afterstage-secrets, key: MEDIA_SCANNER_TOKEN, optional: true}
           volumeMounts:
             - {name: data, mountPath: /app/data}
             - {name: media, mountPath: /app/uploads}

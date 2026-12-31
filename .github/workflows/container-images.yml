@@ -26,6 +26,9 @@ jobs:
           - name: frontend
             context: .
             file: ./infra/Dockerfile
+          - name: media-scanner
+            context: ./media-scanner
+            file: ./media-scanner/Dockerfile
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -38,6 +41,24 @@ jobs:
           repository: Afterstage-media/backend
           ref: main
           path: backend
+      - name: Resolve application release identities
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          backend_sha=$(git -C backend rev-parse HEAD)
+          frontend_sha=$(git -C frontend rev-parse HEAD)
+          backend_version=$(node -p 'require("./backend/package.json").version')
+          frontend_version=$(node -p 'require("./frontend/package.json").version')
+          printf 'backend_sha=%s\nfrontend_sha=%s\nbackend_version=%s\nfrontend_version=%s\nbuild_run=%s.%s\n' \
+            "$backend_sha" "$frontend_sha" "$backend_version" "$frontend_version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            >> "$GITHUB_OUTPUT"
+      - name: Write frontend runtime release metadata
+        env:
+          FRONTEND_SHA: ${{ steps.release.outputs.frontend_sha }}
+          BUILD_RUN: ${{ steps.release.outputs.build_run }}
+        run: |
+          node -e 'const fs=require("fs");const p=require("./frontend/package.json");const v={version:p.version,commit:process.env.FRONTEND_SHA,buildRun:process.env.BUILD_RUN};fs.writeFileSync("./frontend/public/version.json",JSON.stringify(v))'
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -57,6 +78,10 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           build-args: |
             VITE_R2_MEDIA_UPLOADS=${{ vars.VITE_R2_MEDIA_UPLOADS || 'false' }}
+            VITE_R2_MULTIPART_UPLOADS=${{ vars.VITE_R2_MULTIPART_UPLOADS || 'false' }}
+            AFTERSTAGE_RELEASE_VERSION=${{ matrix.name == 'backend' && steps.release.outputs.backend_version || steps.release.outputs.frontend_version }}
+            AFTERSTAGE_RELEASE_SHA=${{ matrix.name == 'backend' && steps.release.outputs.backend_sha || steps.release.outputs.frontend_sha }}
+            AFTERSTAGE_BUILD_RUN=${{ steps.release.outputs.build_run }}
       - name: Generate image SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
@@ -75,9 +100,18 @@ jobs:
           output-format: sarif
           output-file: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
       - name: Upload vulnerability scan
+        if: always() && hashFiles('scan-*.sarif') != ''
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
+      - name: Archive vulnerability scan report
+        if: always() && hashFiles('scan-*.sarif') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
+          path: scan-${{ matrix.name }}-${{ github.run_number }}.sarif
+          if-no-files-found: error
+          retention-days: 14
       - name: Publish image after security gates
         run: |
           set -euo pipefail

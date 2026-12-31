@@ -34,7 +34,11 @@ services:
       MEDIA_MAX_MONTHLY_UPLOAD_BYTES: ${MEDIA_MAX_MONTHLY_UPLOAD_BYTES:-2147483648}
       MEDIA_RESERVATION_TTL_MS: ${MEDIA_RESERVATION_TTL_MS:-86400000}
       MEDIA_ORPHAN_GRACE_MS: ${MEDIA_ORPHAN_GRACE_MS:-172800000}
-      MEDIA_MAINTENANCE_INTERVAL_MS: ${MEDIA_MAINTENANCE_INTERVAL_MS:-604800000}
+      MEDIA_MAINTENANCE_INTERVAL_MS: ${MEDIA_MAINTENANCE_INTERVAL_MS:-86400000}
+      MEDIA_SCANNER_URL: ${MEDIA_SCANNER_URL:-}
+      MEDIA_SCANNER_TOKEN: ${MEDIA_SCANNER_TOKEN:-}
+      MEDIA_SCANNER_TIMEOUT_MS: ${MEDIA_SCANNER_TIMEOUT_MS:-600000}
+      MEDIA_MAX_MULTIPART_OBJECT_BYTES: ${MEDIA_MAX_MULTIPART_OBJECT_BYTES:-209715200}
       TRUST_PROXY: "true"
     depends_on:
       mongo:
@@ -53,11 +57,53 @@ services:
       - backend_media:/app/media
     restart: unless-stopped
 
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["media-scanner"]
+    healthcheck:
+      test: ["CMD-SHELL", "clamdscan --ping=1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    volumes:
+      - clamav_data:/var/lib/clamav
+    mem_limit: 2g
+    restart: unless-stopped
+
+  media-scanner:
+    build:
+      context: ./media-scanner
+      dockerfile: Dockerfile
+    profiles: ["media-scanner"]
+    environment:
+      MEDIA_SCANNER_TOKEN: ${MEDIA_SCANNER_TOKEN:-}
+      MEDIA_SCANNER_MAX_BYTES: ${MEDIA_MAX_MULTIPART_OBJECT_BYTES:-209715200}
+      MEDIA_SCANNER_TIMEOUT_SECONDS: ${MEDIA_SCANNER_TIMEOUT_SECONDS:-600}
+      MEDIA_SCANNER_CONCURRENCY: ${MEDIA_SCANNER_CONCURRENCY:-2}
+      MEDIA_SCANNER_MAX_SIGNATURE_AGE_SECONDS: ${MEDIA_SCANNER_MAX_SIGNATURE_AGE_SECONDS:-604800}
+      CLAMD_HOST: clamav
+      CLAMD_PORT: 3310
+    depends_on:
+      clamav:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+    mem_limit: 256m
+    restart: unless-stopped
+
   frontend:
     image: ghcr.io/afterstage-media/frontend:latest
     build:
       context: ..
       dockerfile: ci-cd/infra/local-frontend.Dockerfile
+      args:
+        VITE_R2_MEDIA_UPLOADS: ${VITE_R2_MEDIA_UPLOADS:-false}
+        VITE_R2_MULTIPART_UPLOADS: ${VITE_R2_MULTIPART_UPLOADS:-false}
     depends_on:
       backend:
         condition: service_healthy
@@ -87,3 +133,4 @@ volumes:
   backend_data:
   backend_uploads:
   backend_media:
+  clamav_data:

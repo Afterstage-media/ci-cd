@@ -42,6 +42,13 @@ privado `Afterstage-media/afterstage-secrets` para habilitar análisis y copy co
 Gemini. Sin la clave, el scrapeo y la consulta de resultados siguen disponibles,
 pero la generación informa que falta la configuración.
 
+Los dos valores editoriales de prensa son opcionales. El backend guarda el enlace
+al kit de CZ sin credenciales. Para buscar originales dentro de la carpeta, usar
+`EDITORIAL_PRESS_DRIVE_API_KEY` limitada a Google Drive API. Para descargar y
+componer un visual con marca, sumar `EDITORIAL_PRESS_IMAGE_POLICIES_JSON` con
+evidencia de permiso de uso y adaptación. Ambos se sincronizan cifrados en
+`afterstage-secrets`. No usar una clave de Gemini ni políticas de ejemplo.
+
 El token del túnel vive únicamente en `afterstage-cloudflared`. La conexión a
 MongoDB usa `MONGODB_URI` contra Atlas/cloud; no se despliega MongoDB local ni
 se monta un certificado X.509 en el backend. No aplicar los archivos
@@ -60,12 +67,11 @@ El túnel nombrado debe tener la ruta `afterstage.ar -> http://website:80` en
 Cloudflare. La configuración del túnel no se guarda en Git; el token continúa
 en el Secret `afterstage-cloudflared`.
 
-Para habilitar fotos R2, configurar en `afterstage-config` `MEDIA_GATEWAY_URL`
-y `MEDIA_PUBLIC_BASE_URL`, y en `afterstage-secrets`
-`MEDIA_GATEWAY_SERVICE_TOKEN`. El frontend debe construirse con
-`VITE_R2_MEDIA_UPLOADS=true`; mientras esté en `false` conserva el flujo local
-legado. El Worker y su bucket se administran en el repositorio separado
-`afterstage-storage-gateway`.
+Las cargas multipart siguen apagadas y la aplicación conserva el flujo local
+legado. R2 no está habilitado. Hay un overlay S3/MinIO opt-in en
+`deploy/afterstage/minio-storage`; no está incluido en este Kustomization,
+requiere scanner, backup/restore verificado, endpoint TLS para presign y
+validación aislada antes de conectar backend o frontend.
 
 ## Verificación
 

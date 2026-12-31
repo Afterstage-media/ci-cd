@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: afterstage-minio-data
+  namespace: afterstage
+  labels:
+    app.kubernetes.io/name: afterstage-minio
+    app.kubernetes.io/part-of: afterstage-media
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 8Gi
+  storageClassName: local-path
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: afterstage-minio
+  namespace: afterstage
+  labels:
+    app.kubernetes.io/name: afterstage-minio
+    app.kubernetes.io/part-of: afterstage-media
+spec:
+  # Opt-in only. Do not scale until backup/restore and TLS presign endpoint are verified.
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: afterstage-minio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: afterstage-minio
+        app.kubernetes.io/part-of: afterstage-media
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: minio
+          # Pin to a reviewed release digest before enabling. Placeholder is rejected by CI.
+          image: ghcr.io/netvark/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+          args: [server, /data, --address, ':9000', --console-address, ':9001']
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef: {name: afterstage-minio-secrets, key: MINIO_ROOT_USER}
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: afterstage-minio-secrets, key: MINIO_ROOT_PASSWORD}
+            - name: MINIO_BROWSER
+              value: 'off'
+            - name: MINIO_API_CORS_ALLOW_ORIGIN
+              value: https://afterstage.ar
+            - name: MINIO_API_STALE_UPLOADS_EXPIRY
+              value: 24h
+            - name: MINIO_SERVER_URL
+              value: https://media-upload.afterstage.ar
+          ports:
+            - {name: s3, containerPort: 9000}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: s3}
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: {path: /minio/health/live, port: s3}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {cpu: '2', memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: afterstage-minio-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: afterstage-minio
+  namespace: afterstage
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: afterstage-minio
+  ports:
+    - {name: s3, port: 9000, targetPort: s3}
