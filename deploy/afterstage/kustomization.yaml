@@ -49,8 +49,8 @@ patches:
 images:
   - name: backend
     newName: ghcr.io/afterstage-media/backend
-    newTag: main-874
-    digest: sha256:0db7ed76957129900cca8af8a48dddd98af4dc911e2541328c86238c414ede23
+    newTag: main-879
+    digest: sha256:1213fbd6fd9ede0cc1a3a9c4b1ad0d32d811de2f529a046090c514bd66758821
   - name: frontend
     newName: ghcr.io/afterstage-media/frontend
     newTag: main-869
