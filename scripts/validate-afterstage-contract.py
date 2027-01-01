@@ -126,7 +126,14 @@ def validate() -> None:
     backend_text = BACKEND.read_text(encoding="utf-8")
     if "secretRef:" in backend_text:
         fail(f"{BACKEND}: no se permite inyectar el Secret completo con envFrom")
-    for key in ("JWT_SECRET", "MONGODB_URI", "META_TOKEN_ENCRYPTION_KEY", "SMTP_PASS"):
+    for key in (
+        "JWT_SECRET",
+        "JWT_SIGNING_KEY",
+        "TURNSTILE_SECRET_KEY",
+        "MONGODB_URI",
+        "META_TOKEN_ENCRYPTION_KEY",
+        "SMTP_PASS",
+    ):
         if f"key: {key}" not in backend_text:
             fail(f"{BACKEND}: falta referencia explícita a {key}")
     if "CLOUDFLARE_TUNNEL_TOKEN" in backend_text:

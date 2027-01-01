@@ -39,6 +39,12 @@ spec:
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef: {name: afterstage-secrets, key: JWT_SECRET}
+            - name: JWT_SIGNING_KEY
+              valueFrom:
+                secretKeyRef: {name: afterstage-secrets, key: JWT_SIGNING_KEY, optional: true}
+            - name: TURNSTILE_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: afterstage-secrets, key: TURNSTILE_SECRET_KEY, optional: true}
             - name: MONGODB_URI
               valueFrom:
                 secretKeyRef: {name: afterstage-secrets, key: MONGODB_URI}
